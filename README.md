@@ -1,18 +1,24 @@
-# 抖音作品归档助手
+# 抖音作品归档助手 Beta
 
 在抖音网页版的作者主页和收藏夹里，把文章、视频、图集勾进同一批，按作者和发布日期存到电脑。也可以只保存一篇文章，或从合集中挑几集下载。
 
-**[从 Greasy Fork 安装](https://greasyfork.org/zh-CN/scripts/613063-抖音作品归档助手)**　·　[GitHub 直接安装](https://github.com/Zhy54/douyin-local-archive/releases/latest/download/douyin-local-archive.user.js)　·　[按集数下载](#按集数下载合集)　·　[设置归档目录](#按作者和日期整理文件)　·　[反馈问题](https://github.com/Zhy54/douyin-local-archive/issues)
+**[从 GitHub 安装 Beta](https://raw.githubusercontent.com/Zhy54/douyin-local-archive/beta/script/douyin-local-archive-beta.user.js)**　·　[正式版安装与说明](https://github.com/Zhy54/douyin-local-archive/tree/main)　·　[按集数下载](#按集数下载合集)　·　[设置归档目录](#按作者和日期整理文件)　·　[反馈问题](https://github.com/Zhy54/douyin-local-archive/issues)
 
 ![收藏夹中同时选中两篇文章、一个视频和一组图片，面板显示已选 4 和全部内容](docs/images/mixed.png)
 
 图中的作品、封面和数字均为示例，下载控件由脚本实际渲染。
 
+## Beta 和正式版分别更新
+
+Beta 仅在 GitHub 发布。安装一次后，开启 Tampermonkey 的更新检查即可接收后续 Beta。正式版发布后，Beta 仍跟随测试更新。正式版用户继续通过原来的 Greasy Fork 或 GitHub 入口更新。
+
+两版可同时安装，每次只启用一版。在同一浏览器配置下使用同一个抖音网址，两版共用保存目录、子目录模板、下载记录和作者登记。切换时无需导入导出。若浏览器提示目录授权，请重新允许访问原目录。两版对设置的修改会互相生效。
+
 ## 安装和首次使用
 
 1. 在桌面浏览器中安装 [Tampermonkey](https://www.tampermonkey.net/)，允许它在抖音网页上运行用户脚本。需要直接写入文件夹时，建议使用支持目录选择的 Chrome、Edge 或 Vivaldi。
-2. 点击上方的 **从 Greasy Fork 安装**，在脚本页点 **安装此脚本**。在脚本管理器里确认安装，再刷新已打开的抖音标签页。两个安装入口任选其一。历次更新与校验文件见 [GitHub Releases](https://github.com/Zhy54/douyin-local-archive/releases)。
-3. 打开一位作者的主页或自己的收藏夹，点右下角的 **插件**。先勾一条作品，核对面板中的保存位置，再点 **开始下载**。默认使用浏览器下载，不需要给脚本文件夹权限。
+2. 点击上方的 **从 GitHub 安装 Beta**，在 Tampermonkey 里确认安装。已安装正式版时，先停用正式版。切换后刷新已打开的抖音标签页。[历次发布与校验文件](https://github.com/Zhy54/douyin-local-archive/releases)
+3. 打开一位作者的主页或自己的收藏夹，点右下角的 **插件**。先勾一条作品，核对面板中的保存位置，再点 **开始下载**。首次使用且没有设置本地保存目录时，默认由浏览器下载。
 
 **从旧版迁移**　先在旧版的 **设置 → 下载历史** 导出 JSON，停用旧脚本后再启用本脚本。两版名称和更新地址不同，同时开启可能出现两套按钮。同一浏览器配置、同一站点下会尝试沿用已有设置和历史。请检查目录授权、命名模板和下载器配置，历史缺失时再导入备份。
 
@@ -96,7 +102,7 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
-`pnpm check` 执行类型检查、代码检查、测试和构建。仅重新打包可运行 `pnpm build`。安装文件位于 [script/douyin-local-archive.user.js](script/douyin-local-archive.user.js)，构建入口为 [build.mjs](build.mjs)。
+`pnpm check` 执行类型检查、代码检查、测试和构建。仅重新打包可运行 `pnpm build`。Beta 构建输出到 `dist/`。准备发布时运行 `pnpm stage:beta`，同时生成 [安装脚本](script/douyin-local-archive-beta.user.js) 和 [版本信息](script/douyin-local-archive-beta.meta.js)。这一步只写入本地文件。两份文件在 `beta` 分支上一起更新，构建入口为 [build.mjs](build.mjs)。
 
 ## 来源与许可
 

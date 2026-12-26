@@ -1,10 +1,11 @@
 {
   "name": "douyin-local-archive",
-  "version": "1.5.15+13",
+  "version": "1.5.15-beta.2+14",
   "description": "抖音作品归档助手，支持文章、视频、图集和合集的选择下载与本地归档。",
   "scripts": {
     "dev": "node build.mjs --watch",
     "build": "node build.mjs",
+    "stage:beta": "node build.mjs --stage-beta",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint src/ tests/",
@@ -30,7 +31,7 @@
     "vitest": "^5.0.0"
   },
   "private": true,
-  "userscriptVersion": "1.5.15.13",
+  "userscriptVersion": "1.5.15.14-beta.2",
   "repository": {
     "type": "git",
     "url": "https://github.com/Zhy54/douyin-local-archive.git"
