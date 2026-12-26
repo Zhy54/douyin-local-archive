@@ -1,0 +1,38 @@
+{
+  "name": "douyin-local-archive",
+  "version": "1.5.15+13",
+  "description": "抖音作品归档助手，支持文章、视频、图集和合集的选择下载与本地归档。",
+  "scripts": {
+    "dev": "node build.mjs --watch",
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint src/ tests/",
+    "lint:fix": "eslint src/ tests/ --fix",
+    "format": "prettier --write src/ tests/",
+    "format:check": "prettier --check src/ tests/",
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
+  },
+  "keywords": [],
+  "author": "Zhy54",
+  "license": "MIT",
+  "packageManager": "pnpm@10.12.4",
+  "dependencies": {
+    "preact": "^10.28.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "esbuild": "^0.28.1",
+    "eslint": "^10.6.0",
+    "prettier": "^3.9.4",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.63.0",
+    "vitest": "^5.0.0"
+  },
+  "private": true,
+  "userscriptVersion": "1.5.15.13",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Zhy54/douyin-local-archive.git"
+  }
+}
