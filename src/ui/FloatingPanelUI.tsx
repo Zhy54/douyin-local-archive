@@ -180,14 +180,7 @@ export const FloatingPanelApp = ({
   const [snap, setSnap] = useState(() => downloadManager.getSnapshot())
   const [showJob, setShowJob] = useState(false)
   const [concurrency, setConcurrency] = useState(snap.concurrency || 1)
-  useEffect(() => {
-    const off = downloadManager.on("stateChanged", () => setSnap(downloadManager.getSnapshot()))
-    const off2 = downloadManager.on("countsUpdated", () => setSnap(downloadManager.getSnapshot()))
-    return () => {
-      off()
-      off2()
-    }
-  }, [])
+  useEffect(() => downloadManager.on("stateChanged", () => setSnap(downloadManager.getSnapshot())), [downloadManager])
   useEffect(() => {
     setConcurrency(snap.concurrency || 1)
   }, [snap.concurrency])

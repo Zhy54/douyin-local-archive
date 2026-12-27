@@ -17,8 +17,8 @@ import { invalidPublicationRange, matchesPublicationRange, type PublicationRange
 
 /** 事件定义（供外部订阅） */
 interface Events extends Record<string, any[]> {
-  stateChanged: [ProfileDownloadManager]
-  countsUpdated: [ReturnType<ProfileDownloadManager["getCounts"]>]
+  // A single selection can update just that work's cards. Panels always read the full snapshot.
+  stateChanged: [ProfileDownloadManager, changedWorkId?: string]
   jobStarted: []
   jobPaused: []
   jobResumed: []
@@ -127,10 +127,7 @@ export class ProfileDownloadManager extends Emitter<Events> {
     if (this.jobState !== state) return
     this.mergeMediaIntoState(mediaList)
     const changed = this.jobState.knownIds.length - prev
-    if (changed) {
-      this.emit("stateChanged", this)
-      this.emit("countsUpdated", this.getCounts())
-    }
+    if (changed) this.emit("stateChanged", this)
     await this.refreshDownloadStatuses()
   }
 
@@ -317,7 +314,6 @@ export class ProfileDownloadManager extends Emitter<Events> {
       }
     }
     this.emit("stateChanged", this)
-    this.emit("countsUpdated", this.getCounts())
   }
 
   private _matchesPublication(id: string): boolean {
@@ -329,10 +325,7 @@ export class ProfileDownloadManager extends Emitter<Events> {
     const changed = selected ? !this.selectedIds.has(awemeId) : this.selectedIds.has(awemeId)
     if (selected) this.selectedIds.add(awemeId)
     else this.selectedIds.delete(awemeId)
-    if (changed) {
-      this.emit("stateChanged", this)
-      this.emit("countsUpdated", this.getCounts())
-    }
+    if (changed) this.emit("stateChanged", this, awemeId)
   }
 
   markSelectMany(ids: string[], selected: boolean) {
@@ -347,10 +340,7 @@ export class ProfileDownloadManager extends Emitter<Events> {
         changed = true
       }
     }
-    if (changed) {
-      this.emit("stateChanged", this)
-      this.emit("countsUpdated", this.getCounts())
-    }
+    if (changed) this.emit("stateChanged", this)
   }
 
   markSelectAll(selected: boolean) {
@@ -360,7 +350,6 @@ export class ProfileDownloadManager extends Emitter<Events> {
         if (this._matchesPublication(id)) this.selectedIds.add(id)
       })
     this.emit("stateChanged", this)
-    this.emit("countsUpdated", this.getCounts())
   }
 
   isSelectAll(): boolean {
@@ -441,9 +430,8 @@ export class ProfileDownloadManager extends Emitter<Events> {
 
   getSnapshot(profileNameFallback = "当前作者主页") {
     if (!this.jobState) void this._ensureJobState()
-    const isProfilePage = this.dataService.isProfilePage()
-    const profile = !this.jobRunning && (this.collection || isProfilePage) ? this.context() : null
-    const profileName = this.jobState?.profileName || profile?.profileName || profileNameFallback
+    // Looking up an author scans the feed. Reuse the loaded name on every selection and progress update.
+    const profileName = this.jobState?.profileName || (!this.jobRunning && this.context()?.profileName) || profileNameFallback
     const statusLabel = this.jobRunning
       ? this.jobStopRequested
         ? this.jobEndRequested
@@ -704,7 +692,6 @@ export class ProfileDownloadManager extends Emitter<Events> {
       this.markFailed(fakeMedia, "cache_miss", downloadType, "缓存中未找到作品")
       await this._saveJobState()
       this.emit("stateChanged", this)
-      this.emit("countsUpdated", this.getCounts())
       return
     }
     this._itemStatus[awemeId] = "running"
@@ -734,7 +721,6 @@ export class ProfileDownloadManager extends Emitter<Events> {
     }
     await this._saveJobState()
     this.emit("stateChanged", this)
-    this.emit("countsUpdated", this.getCounts())
     // 每项下载后稍作延迟，降低并发请求过快风险
     await new Promise((r) => setTimeout(r, 500))
   }
@@ -782,7 +768,6 @@ export class ProfileDownloadManager extends Emitter<Events> {
           this.markFailed(media || fallbackMedia, "unexpected_error", downloadType, errorMessage)
           await this._saveJobState()
           this.emit("stateChanged", this)
-          this.emit("countsUpdated", this.getCounts())
         }
       }
     }

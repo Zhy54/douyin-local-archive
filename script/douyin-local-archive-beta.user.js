@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name            抖音作品归档助手 Beta
 // @namespace       https://github.com/Zhy54/douyin-local-archive/tree/beta
-// @version         1.5.15.14-beta.2
-// @description     1.5.15.14 Beta 2 · 在抖音网页版混选视频、图集和文章，按集序下载合集，按作者和日期整理到本地目录。
+// @version         1.5.15.14-beta.3
+// @description     1.5.15.14 Beta 3 · 在抖音网页版混选视频、图集和文章，按集序下载合集，按作者和日期整理到本地目录。
 // @author          Zhy54
 // @license         MIT
 // @homepageURL     https://github.com/Zhy54/douyin-local-archive/tree/beta
@@ -5913,11 +5913,12 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
     const s3 = totalSeconds % 60;
     return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s3).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(s3).padStart(2, "0")}`;
   }
-  function renderFeedStatus(el, label, running, failed, downloaded) {
-    const status = FEED_STATUS[running ? "running" : failed ? "failed" : downloaded ? "downloaded" : "pending"];
+  function feedStatus(running, failed, downloaded) {
+    return FEED_STATUS[running ? "running" : failed ? "failed" : downloaded ? "downloaded" : "pending"];
+  }
+  function renderFeedStatus(el, label, status) {
     el.textContent = label + status.symbol;
     el.style.color = status.color;
-    return label + status.description;
   }
   function getFeedMetaText(media) {
     if (!media) return "";
@@ -5934,7 +5935,7 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
     const firstLine = width && height ? `视频 ${width}*${height}` : "视频";
     return [firstLine, [size, duration].filter(Boolean).join(" ")].filter(Boolean).join("\n");
   }
-  function positionFeedMeta(card) {
+  function measureFeedMeta(card) {
     const meta = card.querySelector(".dy-dl-feed-meta");
     const mask = meta?.parentElement;
     if (!meta || !mask) return;
@@ -5948,9 +5949,11 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
     const right = Math.min(box.right, cover?.width ? cover.right : box.right) - 5;
     const bottom = likes?.height ? Math.min(edge, likes.bottom) : edge - 5;
     const left = (likes?.width ? Math.max(box.left, likes.right) : box.left) + 5;
-    meta.style.bottom = Math.max(0, box.bottom - bottom) + "px";
-    meta.style.right = box.right - right + "px";
-    meta.style.maxWidth = Math.max(0, right - left) + "px";
+    return () => {
+      meta.style.bottom = Math.max(0, box.bottom - bottom) + "px";
+      meta.style.right = box.right - right + "px";
+      meta.style.maxWidth = Math.max(0, right - left) + "px";
+    };
   }
   var FEED_STATUS, LIKE_SELECTOR, PLAYER_CONTROL_SELECTOR, PLAYER_RIGHT_GRID_SELECTOR, PLAYER_CONTROL_TREE_SELECTOR, _DOMPatcher, DOMPatcher;
   var init_DOMPatcher = __esm({
@@ -5968,10 +5971,11 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
       };
       __name(formatFeedFileSize, "formatFeedFileSize");
       __name(formatFeedDuration, "formatFeedDuration");
+      __name(feedStatus, "feedStatus");
       __name(renderFeedStatus, "renderFeedStatus");
       __name(getFeedMetaText, "getFeedMetaText");
       LIKE_SELECTOR = ".author-card-user-video-like, [data-e2e='video-like-count']";
-      __name(positionFeedMeta, "positionFeedMeta");
+      __name(measureFeedMeta, "measureFeedMeta");
       PLAYER_CONTROL_SELECTOR = ".douyin-player-controls, xg-controls";
       PLAYER_RIGHT_GRID_SELECTOR = ".douyin-player-controls-right, .xg-right-grid";
       PLAYER_CONTROL_TREE_SELECTOR = `${PLAYER_CONTROL_SELECTOR}, ${PLAYER_RIGHT_GRID_SELECTOR}`;
@@ -5981,9 +5985,12 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
          */
         constructor(options3) {
           this.playerControlSyncPending = false;
+          this.feedCards = /* @__PURE__ */ new WeakMap();
           this.feedLayout = new ResizeObserver((entries) => {
             const cards = new Set(entries.map(({ target: target2 }) => target2.closest(ProfileDataService.FEED_CARD_SELECTOR)));
-            for (const card of cards) if (card?.isConnected) positionFeedMeta(card);
+            const updates = [];
+            for (const card of cards) if (card?.isConnected) updates.push(measureFeedMeta(card));
+            for (const update of updates) update?.();
           });
           this.feed_card_selector_cls = "dy-dl-feed-selector";
           this.downloader = options3.downloader;
@@ -5992,6 +5999,12 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
           this.danmakuHandler = options3.danmakuHandler;
           this.profilePageHandler = options3.profilePageHandler;
           this.observer = new MutationObserver(this._handleMutations.bind(this));
+          this.profilePageHandler.downloadManager.on("stateChanged", (_, changedWorkId) => {
+            for (const mask of document.querySelectorAll("." + this.feed_card_selector_cls)) {
+              const view = this.feedCards.get(mask);
+              if (view && (changedWorkId === void 0 || view.awemeId === changedWorkId)) view.render();
+            }
+          });
           Config.global.events.on("config_change", this._on_config_change.bind(this));
         }
         /**
@@ -6033,14 +6046,20 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
         }
         /** 同步所有 feed 卡片的选择器状态 */
         _sync_feed_cards() {
-          document.body.querySelectorAll(ProfileDataService.FEED_CARD_SELECTOR).forEach((card) => this._handleProfileCard(card));
+          this._handleProfileCards(document.body.querySelectorAll(ProfileDataService.FEED_CARD_SELECTOR));
         }
         /** 处理 DOM 变更 */
         _handleMutations(mutations) {
+          const cards = /* @__PURE__ */ new Set();
           mutations.forEach((mutation) => {
             mutation.addedNodes.forEach((node) => {
               if (node.nodeType !== Node.ELEMENT_NODE) return;
               const el = node;
+              if (el.childElementCount && el.localName !== "li" && !el.classList.contains(this.feed_card_selector_cls)) {
+                for (const mask of el.getElementsByClassName(this.feed_card_selector_cls)) {
+                  if (mask.parentElement && this.feedCards.has(mask)) cards.add(mask.parentElement);
+                }
+              }
               if (el.classList.contains("semi-portal")) {
                 const tn = el.querySelector(".semi-tooltip-wrapper");
                 if (tn) {
@@ -6057,14 +6076,15 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
                 return;
               }
               if (el.matches(ProfileDataService.FEED_CARD_SELECTOR)) {
-                this._handleProfileCard(el);
+                cards.add(el);
                 return;
               }
               if (el.localName === "li") {
-                Array.from(el.querySelectorAll(ProfileDataService.FEED_CARD_SELECTOR)).forEach((dom) => this._handleProfileCard(dom));
+                el.querySelectorAll(ProfileDataService.FEED_CARD_SELECTOR).forEach((card) => cards.add(card));
               }
             });
           });
+          if (cards.size) this._handleProfileCards(cards);
         }
         _isPlayerControlNode(node) {
           return node.matches(PLAYER_CONTROL_TREE_SELECTOR) || Boolean(node.querySelector(PLAYER_CONTROL_TREE_SELECTOR)) || Boolean(node.closest(PLAYER_CONTROL_TREE_SELECTOR));
@@ -6186,23 +6206,32 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
           else if (vc && vc.parentNode) vc.parentNode.insertBefore(db, vc);
           else rightGrid.appendChild(db);
         }
-        /** 处理个人主页卡片，注入选择器 */
-        _handleProfileCard(card) {
-          const dom = card.querySelector("." + this.feed_card_selector_cls);
-          if (!Config.global.features.enable_profile_downloader || !this.profilePageHandler.dataService.isProfilePage()) {
-            if (dom) {
+        /** 先批量读取定位样式，再统一插入卡片控件。 */
+        _handleProfileCards(cards) {
+          const { dataService } = this.profilePageHandler;
+          const enabled = Config.global.features.enable_profile_downloader && dataService.isProfilePage();
+          const pending = [];
+          for (const card of cards) {
+            if (!card.isConnected) continue;
+            const dom = card.querySelector("." + this.feed_card_selector_cls);
+            if (dom && !enabled) {
               this.feedLayout.unobserve(dom);
-              const like2 = card.querySelector(LIKE_SELECTOR);
-              if (like2) this.feedLayout.unobserve(like2);
+              const like = card.querySelector(LIKE_SELECTOR);
+              if (like) this.feedLayout.unobserve(like);
               dom.remove();
+            } else if (dom) {
+              this.feedCards.get(dom)?.render();
+            } else if (enabled) {
+              const awemeId = dataService._extractFeedMedia(card)?.awemeId;
+              if (awemeId) pending.push({ card, awemeId, position: window.getComputedStyle(card).position });
             }
-            return;
-          } else if (dom) return;
-          const media = this.profilePageHandler.dataService._extractFeedMedia(card);
-          const { awemeId } = media || {};
-          if (!awemeId) return;
-          const pos = window.getComputedStyle(card).position;
-          if (!pos || pos === "static") card.style.position = "relative";
+          }
+          for (const { card, awemeId, position } of pending) {
+            if (!position || position === "static") card.style.position = "relative";
+            this._mountProfileCard(card, awemeId);
+          }
+        }
+        _mountProfileCard(card, awemeId) {
           const mask = document.createElement("div");
           mask.className = this.feed_card_selector_cls;
           mask.setAttribute("role", "button");
@@ -6278,35 +6307,43 @@ input[type=range]{min-width:0;flex:1;accent-color:#fa4066}
           this.feedLayout.observe(mask);
           const like = card.querySelector(LIKE_SELECTOR);
           if (like) this.feedLayout.observe(like);
+          let selected;
+          let content;
+          let cover;
           const renderState = /* @__PURE__ */ __name((status) => {
-            cb.checked = status.selected;
-            mask.setAttribute("aria-pressed", status.selected ? "true" : "false");
-            mask.style.boxShadow = status.selected ? "inset 0 0 0 2px rgba(64,150,255,0.75)" : "none";
-            const content = renderFeedStatus(contentBadge, "内容", status.running && status.runningType === "content", status.failed, status.contentDownloaded);
-            const cover = renderFeedStatus(coverBadge, "封面", status.running && status.runningType === "cover", status.coverFailed, status.coverDownloaded);
-            const label2 = `切换作品选择，${content}，${cover}`;
-            mask.setAttribute("aria-label", label2);
-            mask.title = label2;
-            const media2 = this.profilePageHandler.dataService.feedMediaCache.get(awemeId);
-            const meta = getFeedMetaText(media2);
-            metaPanel.hidden = !meta;
+            if (selected !== status.selected) {
+              selected = status.selected;
+              cb.checked = selected;
+              mask.setAttribute("aria-pressed", selected ? "true" : "false");
+              mask.style.boxShadow = selected ? "inset 0 0 0 2px rgba(64,150,255,0.75)" : "none";
+            }
+            const nextContent = feedStatus(status.running && status.runningType === "content", status.failed, status.contentDownloaded);
+            const nextCover = feedStatus(status.running && status.runningType === "cover", status.coverFailed, status.coverDownloaded);
+            if (content !== nextContent || cover !== nextCover) {
+              if (content !== nextContent) renderFeedStatus(contentBadge, "内容", nextContent);
+              if (cover !== nextCover) renderFeedStatus(coverBadge, "封面", nextCover);
+              content = nextContent;
+              cover = nextCover;
+              mask.title = `切换作品选择，内容${content.description}，封面${cover.description}`;
+              mask.setAttribute("aria-label", mask.title);
+            }
+            const media = this.profilePageHandler.dataService.feedMediaCache.get(awemeId);
+            const meta = getFeedMetaText(media);
+            const hidden = !meta;
+            if (metaPanel.hidden !== hidden) metaPanel.hidden = hidden;
             if (metaPanel.textContent !== meta) metaPanel.textContent = meta;
           }, "renderState");
           const toggle = /* @__PURE__ */ __name((ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            const selected = !this.profilePageHandler.downloadManager._isFeedSelected(awemeId);
-            this.profilePageHandler.downloadManager.markSelect(awemeId, selected);
+            const selected2 = !this.profilePageHandler.downloadManager._isFeedSelected(awemeId);
+            this.profilePageHandler.downloadManager.markSelect(awemeId, selected2);
           }, "toggle");
           mask.addEventListener("click", toggle);
           mask.addEventListener("mousedown", (ev) => ev.stopPropagation());
-          const render2 = /* @__PURE__ */ __name(() => {
-            if (!mask.parentElement) return;
-            renderState(this.profilePageHandler.downloadManager.getFeedCardStatus(awemeId));
-          }, "render");
+          const render2 = /* @__PURE__ */ __name(() => renderState(this.profilePageHandler.downloadManager.getFeedCardStatus(awemeId)), "render");
+          this.feedCards.set(mask, { awemeId, render: render2 });
           render2();
-          this.profilePageHandler.downloadManager.on("countsUpdated", render2);
-          this.profilePageHandler.downloadManager.on("stateChanged", render2);
         }
         /** 启动 DOM 观察 */
         startObserving() {
@@ -9527,14 +9564,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
         const [rawMediaList, setRawMediaList] = useState([]);
         useEffect(() => {
           refresh();
-          const off1 = downloadManager.on("stateChanged", refresh);
-          const off2 = downloadManager.on("countsUpdated", refresh);
-          const off3 = downloadManager.on("jobLog", refresh);
+          const offState = downloadManager.on("stateChanged", refresh);
+          const offLog = downloadManager.on("jobLog", refresh);
           const timer = setInterval(refresh, 2e3);
           return () => {
-            off1();
-            off2();
-            off3();
+            offState();
+            offLog();
             clearInterval(timer);
           };
         }, [refresh]);
@@ -10101,14 +10136,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
         const [snap, setSnap] = useState(() => downloadManager.getSnapshot());
         const [showJob, setShowJob] = useState(false);
         const [concurrency, setConcurrency] = useState(snap.concurrency || 1);
-        useEffect(() => {
-          const off = downloadManager.on("stateChanged", () => setSnap(downloadManager.getSnapshot()));
-          const off2 = downloadManager.on("countsUpdated", () => setSnap(downloadManager.getSnapshot()));
-          return () => {
-            off();
-            off2();
-          };
-        }, []);
+        useEffect(() => downloadManager.on("stateChanged", () => setSnap(downloadManager.getSnapshot())), [downloadManager]);
         useEffect(() => {
           setConcurrency(snap.concurrency || 1);
         }, [snap.concurrency]);
@@ -10699,10 +10727,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
           if (this.jobState !== state) return;
           this.mergeMediaIntoState(mediaList);
           const changed = this.jobState.knownIds.length - prev;
-          if (changed) {
-            this.emit("stateChanged", this);
-            this.emit("countsUpdated", this.getCounts());
-          }
+          if (changed) this.emit("stateChanged", this);
           await this.refreshDownloadStatuses();
         }
         async refreshDownloadStatuses() {
@@ -10869,7 +10894,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
             }
           }
           this.emit("stateChanged", this);
-          this.emit("countsUpdated", this.getCounts());
         }
         _matchesPublication(id) {
           return matchesPublicationRange(this.dataService.feedMediaCache.get(id)?.createTime, this.publicationRange);
@@ -10879,10 +10903,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
           const changed = selected ? !this.selectedIds.has(awemeId) : this.selectedIds.has(awemeId);
           if (selected) this.selectedIds.add(awemeId);
           else this.selectedIds.delete(awemeId);
-          if (changed) {
-            this.emit("stateChanged", this);
-            this.emit("countsUpdated", this.getCounts());
-          }
+          if (changed) this.emit("stateChanged", this, awemeId);
         }
         markSelectMany(ids, selected) {
           let changed = false;
@@ -10896,10 +10917,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
               changed = true;
             }
           }
-          if (changed) {
-            this.emit("stateChanged", this);
-            this.emit("countsUpdated", this.getCounts());
-          }
+          if (changed) this.emit("stateChanged", this);
         }
         markSelectAll(selected) {
           if (!selected) this.selectedIds.clear();
@@ -10908,7 +10926,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
               if (this._matchesPublication(id)) this.selectedIds.add(id);
             });
           this.emit("stateChanged", this);
-          this.emit("countsUpdated", this.getCounts());
         }
         isSelectAll() {
           const known = this.jobState?.knownIds;
@@ -10979,9 +10996,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
         }
         getSnapshot(profileNameFallback = "当前作者主页") {
           if (!this.jobState) void this._ensureJobState();
-          const isProfilePage = this.dataService.isProfilePage();
-          const profile = !this.jobRunning && (this.collection || isProfilePage) ? this.context() : null;
-          const profileName = this.jobState?.profileName || profile?.profileName || profileNameFallback;
+          const profileName = this.jobState?.profileName || !this.jobRunning && this.context()?.profileName || profileNameFallback;
           const statusLabel = this.jobRunning ? this.jobStopRequested ? this.jobEndRequested ? "结束中..." : "暂停中..." : "进行中" : this.jobState?.status === "completed" ? "已完成" : this.jobState?.status === "paused" ? "已暂停" : this.jobState?.status === "idle" ? "已结束" : "待开始";
           const counts = this.getCounts();
           const itemStatuses = Object.keys(this._itemStatus).length > 0 ? this._itemStatus : this._deriveItemStatuses();
@@ -11213,7 +11228,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
             this.markFailed(fakeMedia, "cache_miss", downloadType, "缓存中未找到作品");
             await this._saveJobState();
             this.emit("stateChanged", this);
-            this.emit("countsUpdated", this.getCounts());
             return;
           }
           this._itemStatus[awemeId] = "running";
@@ -11238,7 +11252,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
           }
           await this._saveJobState();
           this.emit("stateChanged", this);
-          this.emit("countsUpdated", this.getCounts());
           await new Promise((r) => setTimeout(r, 500));
         }
         async _downloadMedia(media, downloadType, { archive, lookup, articles }) {
@@ -11282,7 +11295,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
                 this.markFailed(media || fallbackMedia, "unexpected_error", downloadType, errorMessage);
                 await this._saveJobState();
                 this.emit("stateChanged", this);
-                this.emit("countsUpdated", this.getCounts());
               }
             }
           }, "worker");

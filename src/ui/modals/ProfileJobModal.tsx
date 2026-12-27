@@ -502,14 +502,12 @@ export const ProfileJobModalApp = ({ downloadManager, onClose }: { downloadManag
 
   useEffect(() => {
     refresh()
-    const off1 = downloadManager.on("stateChanged", refresh)
-    const off2 = downloadManager.on("countsUpdated", refresh)
-    const off3 = downloadManager.on("jobLog", refresh)
+    const offState = downloadManager.on("stateChanged", refresh)
+    const offLog = downloadManager.on("jobLog", refresh)
     const timer = setInterval(refresh, 2000)
     return () => {
-      off1()
-      off2()
-      off3()
+      offState()
+      offLog()
       clearInterval(timer)
     }
   }, [refresh])

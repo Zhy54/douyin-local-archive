@@ -33,11 +33,13 @@ function formatFeedDuration(duration?: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
 }
 
-function renderFeedStatus(el: HTMLElement, label: string, running: boolean, failed: boolean, downloaded: boolean) {
-  const status = FEED_STATUS[running ? "running" : failed ? "failed" : downloaded ? "downloaded" : "pending"]
+function feedStatus(running: boolean, failed: boolean, downloaded: boolean) {
+  return FEED_STATUS[running ? "running" : failed ? "failed" : downloaded ? "downloaded" : "pending"]
+}
+
+function renderFeedStatus(el: HTMLElement, label: string, status: ReturnType<typeof feedStatus>) {
   el.textContent = label + status.symbol
   el.style.color = status.color
-  return label + status.description
 }
 
 function getFeedMetaText(media: any): string {
@@ -59,7 +61,7 @@ function getFeedMetaText(media: any): string {
 const LIKE_SELECTOR = ".author-card-user-video-like, [data-e2e='video-like-count']"
 
 // The link can include the caption. Align to the native likes row inside the cover.
-function positionFeedMeta(card: HTMLElement) {
+function measureFeedMeta(card: HTMLElement) {
   const meta = card.querySelector<HTMLElement>(".dy-dl-feed-meta")
   const mask = meta?.parentElement
   if (!meta || !mask) return
@@ -74,9 +76,11 @@ function positionFeedMeta(card: HTMLElement) {
   const right = Math.min(box.right, cover?.width ? cover.right : box.right) - 5
   const bottom = likes?.height ? Math.min(edge, likes.bottom) : edge - 5
   const left = (likes?.width ? Math.max(box.left, likes.right) : box.left) + 5
-  meta.style.bottom = Math.max(0, box.bottom - bottom) + "px"
-  meta.style.right = box.right - right + "px"
-  meta.style.maxWidth = Math.max(0, right - left) + "px"
+  return () => {
+    meta.style.bottom = Math.max(0, box.bottom - bottom) + "px"
+    meta.style.right = box.right - right + "px"
+    meta.style.maxWidth = Math.max(0, right - left) + "px"
+  }
 }
 
 const PLAYER_CONTROL_SELECTOR = ".douyin-player-controls, xg-controls"
@@ -94,9 +98,13 @@ export class DOMPatcher {
   profilePageHandler: ProfilePageHandler
   private observer: MutationObserver
   private playerControlSyncPending = false
+  private readonly feedCards = new WeakMap<Element, { awemeId: string; render: () => void }>()
   private readonly feedLayout = new ResizeObserver((entries) => {
     const cards = new Set(entries.map(({ target }) => target.closest<HTMLElement>(ProfileDataService.FEED_CARD_SELECTOR)))
-    for (const card of cards) if (card?.isConnected) positionFeedMeta(card)
+    // Measure the entire row before any style write can invalidate layout.
+    const updates = []
+    for (const card of cards) if (card?.isConnected) updates.push(measureFeedMeta(card))
+    for (const update of updates) update?.()
   })
   feed_card_selector_cls = "dy-dl-feed-selector"
 
@@ -110,6 +118,13 @@ export class DOMPatcher {
     this.danmakuHandler = options.danmakuHandler
     this.profilePageHandler = options.profilePageHandler
     this.observer = new MutationObserver(this._handleMutations.bind(this))
+    // The live DOM owns each mask. Avoid retaining detached lists through per-card event handlers.
+    this.profilePageHandler.downloadManager.on("stateChanged", (_, changedWorkId) => {
+      for (const mask of document.querySelectorAll("." + this.feed_card_selector_cls)) {
+        const view = this.feedCards.get(mask)
+        if (view && (changedWorkId === undefined || view.awemeId === changedWorkId)) view.render()
+      }
+    })
     Config.global.events.on("config_change", this._on_config_change.bind(this))
   }
 
@@ -157,15 +172,22 @@ export class DOMPatcher {
 
   /** 同步所有 feed 卡片的选择器状态 */
   private _sync_feed_cards() {
-    document.body.querySelectorAll(ProfileDataService.FEED_CARD_SELECTOR).forEach((card) => this._handleProfileCard(card as HTMLElement))
+    this._handleProfileCards(document.body.querySelectorAll<HTMLElement>(ProfileDataService.FEED_CARD_SELECTOR))
   }
 
   /** 处理 DOM 变更 */
   private _handleMutations(mutations: MutationRecord[]) {
+    const cards = new Set<HTMLElement>()
     mutations.forEach((mutation) => {
       mutation.addedNodes.forEach((node) => {
         if (node.nodeType !== Node.ELEMENT_NODE) return
         const el = node as HTMLElement
+        // A cached route can remount a whole list without an added-node record for each card.
+        if (el.childElementCount && el.localName !== "li" && !el.classList.contains(this.feed_card_selector_cls)) {
+          for (const mask of el.getElementsByClassName(this.feed_card_selector_cls)) {
+            if (mask.parentElement && this.feedCards.has(mask)) cards.add(mask.parentElement)
+          }
+        }
         if (el.classList.contains("semi-portal")) {
           const tn = el.querySelector(".semi-tooltip-wrapper")
           if (tn) {
@@ -182,14 +204,15 @@ export class DOMPatcher {
           return
         }
         if (el.matches(ProfileDataService.FEED_CARD_SELECTOR)) {
-          this._handleProfileCard(el)
+          cards.add(el)
           return
         }
         if (el.localName === "li") {
-          Array.from(el.querySelectorAll(ProfileDataService.FEED_CARD_SELECTOR)).forEach((dom) => this._handleProfileCard(dom as HTMLElement))
+          el.querySelectorAll<HTMLElement>(ProfileDataService.FEED_CARD_SELECTOR).forEach((card) => cards.add(card))
         }
       })
     })
+    if (cards.size) this._handleProfileCards(cards)
   }
 
   private _isPlayerControlNode(node: HTMLElement): boolean {
@@ -317,24 +340,33 @@ export class DOMPatcher {
     else rightGrid.appendChild(db)
   }
 
-  /** 处理个人主页卡片，注入选择器 */
-  private _handleProfileCard(card: HTMLElement) {
-    const dom = card.querySelector("." + this.feed_card_selector_cls) as HTMLElement
-    if (!Config.global.features.enable_profile_downloader || !this.profilePageHandler.dataService.isProfilePage()) {
-      if (dom) {
+  /** 先批量读取定位样式，再统一插入卡片控件。 */
+  private _handleProfileCards(cards: Iterable<HTMLElement>) {
+    const { dataService } = this.profilePageHandler
+    const enabled = Config.global.features.enable_profile_downloader && dataService.isProfilePage()
+    const pending = []
+    for (const card of cards) {
+      if (!card.isConnected) continue
+      const dom = card.querySelector("." + this.feed_card_selector_cls)
+      if (dom && !enabled) {
         this.feedLayout.unobserve(dom)
         const like = card.querySelector(LIKE_SELECTOR)
         if (like) this.feedLayout.unobserve(like)
         dom.remove()
+      } else if (dom) {
+        this.feedCards.get(dom)?.render()
+      } else if (enabled) {
+        const awemeId = dataService._extractFeedMedia(card)?.awemeId
+        if (awemeId) pending.push({ card, awemeId, position: window.getComputedStyle(card).position })
       }
-      return
-    } else if (dom) return
-    const media = this.profilePageHandler.dataService._extractFeedMedia(card)
-    const { awemeId } = media || {}
-    if (!awemeId) return
-    const pos = window.getComputedStyle(card).position
-    if (!pos || pos === "static") card.style.position = "relative"
+    }
+    for (const { card, awemeId, position } of pending) {
+      if (!position || position === "static") card.style.position = "relative"
+      this._mountProfileCard(card, awemeId)
+    }
+  }
 
+  private _mountProfileCard(card: HTMLElement, awemeId: string) {
     const mask = document.createElement("div")
     mask.className = this.feed_card_selector_cls
     mask.setAttribute("role", "button")
@@ -414,20 +446,32 @@ export class DOMPatcher {
     const like = card.querySelector(LIKE_SELECTOR)
     if (like) this.feedLayout.observe(like)
 
+    let selected: boolean | undefined
+    let content: ReturnType<typeof feedStatus> | undefined
+    let cover: ReturnType<typeof feedStatus> | undefined
     const renderState = (status: FeedCardStatus) => {
-      cb.checked = status.selected
-      mask.setAttribute("aria-pressed", status.selected ? "true" : "false")
-      mask.style.boxShadow = status.selected ? "inset 0 0 0 2px rgba(64,150,255,0.75)" : "none"
+      if (selected !== status.selected) {
+        selected = status.selected
+        cb.checked = selected
+        mask.setAttribute("aria-pressed", selected ? "true" : "false")
+        mask.style.boxShadow = selected ? "inset 0 0 0 2px rgba(64,150,255,0.75)" : "none"
+      }
 
-      const content = renderFeedStatus(contentBadge, "内容", status.running && status.runningType === "content", status.failed, status.contentDownloaded)
-      const cover = renderFeedStatus(coverBadge, "封面", status.running && status.runningType === "cover", status.coverFailed, status.coverDownloaded)
-      const label = `切换作品选择，${content}，${cover}`
-      mask.setAttribute("aria-label", label)
-      mask.title = label
+      const nextContent = feedStatus(status.running && status.runningType === "content", status.failed, status.contentDownloaded)
+      const nextCover = feedStatus(status.running && status.runningType === "cover", status.coverFailed, status.coverDownloaded)
+      if (content !== nextContent || cover !== nextCover) {
+        if (content !== nextContent) renderFeedStatus(contentBadge, "内容", nextContent)
+        if (cover !== nextCover) renderFeedStatus(coverBadge, "封面", nextCover)
+        content = nextContent
+        cover = nextCover
+        mask.title = `切换作品选择，内容${content.description}，封面${cover.description}`
+        mask.setAttribute("aria-label", mask.title)
+      }
 
       const media = this.profilePageHandler.dataService.feedMediaCache.get(awemeId)
       const meta = getFeedMetaText(media)
-      metaPanel.hidden = !meta
+      const hidden = !meta
+      if (metaPanel.hidden !== hidden) metaPanel.hidden = hidden
       if (metaPanel.textContent !== meta) metaPanel.textContent = meta
     }
 
@@ -440,13 +484,9 @@ export class DOMPatcher {
     mask.addEventListener("click", toggle)
     mask.addEventListener("mousedown", (ev) => ev.stopPropagation())
 
-    const render = () => {
-      if (!mask.parentElement) return
-      renderState(this.profilePageHandler.downloadManager.getFeedCardStatus(awemeId))
-    }
+    const render = () => renderState(this.profilePageHandler.downloadManager.getFeedCardStatus(awemeId))
+    this.feedCards.set(mask, { awemeId, render })
     render()
-    this.profilePageHandler.downloadManager.on("countsUpdated", render)
-    this.profilePageHandler.downloadManager.on("stateChanged", render)
   }
 
   /** 启动 DOM 观察 */
